@@ -577,12 +577,15 @@
   <!-- كشف اليوم -->
   <section id="daily" class="hidden">
     <div class="card no-print">
-      <div class="dates" style="grid-template-columns:1fr">
-        <div><label for="dayPick">اليوم</label><input id="dayPick" type="date" onchange="renderDaily()"></div>
+      <div class="dates">
+        <div><label for="dayPick">من تاريخ</label><input id="dayPick" type="date" onchange="renderDaily()"></div>
+        <div><label for="dayTo">إلى تاريخ</label><input id="dayTo" type="date" onchange="renderDaily()"></div>
       </div>
       <div class="chips">
         <button onclick="setDay(0)">اليوم</button>
         <button onclick="setDay(-1)">أمس</button>
+        <button onclick="setRangeOn('day', 'week', renderDaily)">آخر 7 أيام</button>
+        <button onclick="setRangeOn('day', 'month', renderDaily)">هذا الشهر</button>
       </div>
     </div>
 
@@ -1139,7 +1142,7 @@
     statement: ['كشف حساب', () => 'اختر الحساب والفترة ثم اطبع'],
     remove: ['حذف حركات', () => 'اختر الحركة اللي بدك تحذفها'],
     payout: ['سند صرف', () => 'صرف نسبة الحلاق'],
-    daily: ['كشف اليوم', () => 'كل حركات اليوم ووين راحت المبالغ'],
+    daily: ['كشف اليوم', () => 'كل الحركات ووين راحت المبالغ'],
     expense: ['إضافة مصروف', () => 'مصاريف المحل وكشف حسابها'],
     lists: ['القوائم', () => 'قائمة الإيراد حسب الفترة']
   };
@@ -1393,7 +1396,7 @@
   // نفس أزرار الفترة لصفحة المصاريف (exp) والقوائم (lst)
   function setRangeOn(prefix, kind, render) {
     const [from, to] = rangeOf(kind);
-    document.getElementById(prefix + 'From').value = from;
+    document.getElementById(prefix === 'day' ? 'dayPick' : prefix + 'From').value = from;
     document.getElementById(prefix + 'To').value = to;
     render();
   }
@@ -1852,31 +1855,35 @@
 
   // ---------- كشف اليوم ----------
   function openDaily() {
-    document.getElementById('dayPick').value = today();
+    document.getElementById('dayPick').value = document.getElementById('dayTo').value = today();
     go('daily');
   }
   function setDay(offset) {
     const d = bizNow(); d.setDate(d.getDate() + offset);
-    document.getElementById('dayPick').value = dayStr(d);
+    document.getElementById('dayPick').value = document.getElementById('dayTo').value = dayStr(d);
     renderDaily();
   }
   function fmtTime(iso) { const d = new Date(iso); return pad(d.getHours()) + ':' + pad(d.getMinutes()); }
 
   function renderDaily() {
-    const pick = document.getElementById('dayPick');
+    const pick = document.getElementById('dayPick'), toPick = document.getElementById('dayTo');
     if (!pick.value) pick.value = today();
-    const day = pick.value;
-    const [y, m, d] = day.split('-');
-    const nice = new Date(+y, +m - 1, +d).toLocaleDateString('ar', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+    if (!toPick.value) toPick.value = pick.value;
+    // إذا انعكسوا التاريخين، منبدّلهم
+    if (toPick.value < pick.value) [pick.value, toPick.value] = [toPick.value, pick.value];
+    const from = pick.value, to = toPick.value;
+    const oneDay = from === to;
+    const nice = v => { const [y, m, d] = v.split('-'); return new Date(+y, +m - 1, +d).toLocaleDateString('ar', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }); };
     document.getElementById('dayHead').innerHTML =
-      `<img src="logo.jpg" alt="" class="print-logo"><h2>كشف يوم ${nice}</h2><div class="print-brand" dir="ltr">97 HAIR DESIGN</div><p>تاريخ الطباعة: ${fmtDate(new Date().toISOString())}</p>`;
+      `<img src="logo.jpg" alt="" class="print-logo"><h2>${oneDay ? 'كشف يوم ' + nice(from) : 'كشف الفترة'}</h2><div class="print-brand" dir="ltr">97 HAIR DESIGN</div><p>${oneDay ? '' : rangeText(from, to) + ' · '}تاريخ الطباعة: ${fmtDate(new Date().toISOString())}</p>`;
 
-    const list = load().filter(e => localDay(e.date) === day);
-    const dayPays = loadPayouts().filter(p => localDay(p.date) === day);
-    const dayExps = loadExpenses().filter(x => localDay(x.date) === day);
-    const daySales = loadSales().filter(s => localDay(s.date) === day);
+    const inDays = v => inRange(v.date, from, to);
+    const list = load().filter(inDays);
+    const dayPays = loadPayouts().filter(inDays);
+    const dayExps = loadExpenses().filter(inDays);
+    const daySales = loadSales().filter(inDays);
     const report = document.getElementById('dayReport');
-    if (!list.length && !dayPays.length && !dayExps.length && !daySales.length) { report.innerHTML = '<div class="empty">لا توجد حركات بهاليوم</div>'; return; }
+    if (!list.length && !dayPays.length && !dayExps.length && !daySales.length) { report.innerHTML = `<div class="empty">لا توجد حركات ${oneDay ? 'بهاليوم' : 'بهالفترة'}</div>`; return; }
     const salesSection = daySales.length ? '<h3 class="rep-title">المبيعات</h3>' + salesTable(daySales, true) : '';
     const paysSection = (dayPays.length ? '<h3 class="rep-title">سندات الصرف</h3>' + payoutsTable(dayPays, true) : '') +
       (dayExps.length ? '<h3 class="rep-title">المصاريف</h3>' + expensesTable(dayExps, true) : '');
@@ -1914,7 +1921,7 @@
       <td>${BARBERS[i]}</td><td>${b.count}</td><td class="num">${money(b.amount)}</td>
       <td class="num">${money(b.barber)}</td><td class="num">${money(b.shop)}</td></tr>` : '').join('');
     const moveRows = list.map((e, i) => `<tr>
-      <td>${i + 1}</td><td>${fmtTime(e.date)}</td><td>${BARBERS[e.barber]}</td><td>${accountName(payOf(e))}</td>
+      <td>${i + 1}</td><td>${oneDay ? fmtTime(e.date) : fmtDate(e.date)}</td><td>${BARBERS[e.barber]}</td><td>${accountName(payOf(e))}</td>
       <td class="num">${money(e.amount)}</td><td class="num">${money(e.barberShare)}</td><td class="num">${money(e.shopShare)}</td></tr>`).join('');
 
     report.innerHTML = `
@@ -1949,7 +1956,7 @@
 
       <h3 class="rep-title">كل الحركات</h3>
       <div class="table-wrap"><table>
-        <thead><tr><th>#</th><th>الوقت</th><th>الحلاق</th><th>الحساب</th><th>المبلغ</th><th>للحلاق (60%)</th><th>للمحل (40%)</th></tr></thead>
+        <thead><tr><th>#</th><th>${oneDay ? 'الوقت' : 'التاريخ'}</th><th>الحلاق</th><th>الحساب</th><th>المبلغ</th><th>للحلاق (60%)</th><th>للمحل (40%)</th></tr></thead>
         <tbody>${moveRows}</tbody>
         <tfoot><tr><td colspan="4">المجموع</td><td class="num">${money(total)}</td>
           <td class="num">${money(toBarbers)}</td><td class="num">${money(toShop)}</td></tr></tfoot>
