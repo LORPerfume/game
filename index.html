@@ -236,6 +236,17 @@
   .bar { height: 8px; border-radius: 99px; overflow: hidden; display: flex; margin-top: 12px; background: var(--card-2); }
   .bar span:first-child { width: 60%; background: var(--green); }
   .bar span:last-child { width: 40%; background: var(--gold); }
+  /* تقسيم يدوي (رايا): خانتين بنكتب فيهم حصة المحل وحصة الحلاق */
+  .split .part input {
+    width: 100%; min-width: 0; background: var(--bg-2); border: 2px solid var(--border); border-radius: 12px; outline: 0;
+    color: var(--text); font: inherit; font-size: 24px; font-weight: 800; padding: 6px 10px; margin-top: 6px; direction: ltr; text-align: right;
+  }
+  .split .part input:focus { border-color: var(--gold); }
+  .split .part input::-webkit-outer-spin-button, .split .part input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+  .split .part input[type=number] { -moz-appearance: textfield; appearance: textfield; }
+  .split-hint { margin-top: 10px; font-size: 14px; text-align: center; color: var(--muted); }
+  .split-hint.bad { color: var(--red); font-weight: 700; }
+  .split-hint.ok { color: var(--green); font-weight: 700; }
 
   .btn {
     border: 0; border-radius: 14px; padding: 16px; font-size: 18px; font-weight: 800; cursor: pointer; width: 100%;
@@ -769,11 +780,23 @@
       </div>
       <div class="quick" id="quick"></div>
 
-      <div class="split">
-        <div class="part b"><div class="label" id="bLabel">للحلاق (60%)</div><div class="value" id="bVal">0.00</div></div>
-        <div class="part s"><div class="label">ربح المحل (40%)</div><div class="value" id="sVal">0.00</div></div>
+      <div id="autoSplit">
+        <div class="split">
+          <div class="part b"><div class="label" id="bLabel">للحلاق (60%)</div><div class="value" id="bVal">0.00</div></div>
+          <div class="part s"><div class="label">ربح المحل (40%)</div><div class="value" id="sVal">0.00</div></div>
+        </div>
+        <div class="bar"><span></span><span></span></div>
       </div>
-      <div class="bar"><span></span><span></span></div>
+      <!-- لبعض الحلاقين (رايا) النسبة مش ثابتة: بنكتب كم للمحل وكم إلها -->
+      <div id="manualSplit" class="hidden">
+        <div class="split">
+          <div class="part b"><div class="label" id="mbLabel">للحلاق</div>
+            <input id="mbVal" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0" oninput="manualEdit('b')"></div>
+          <div class="part s"><div class="label">للمحل</div>
+            <input id="msVal" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0" oninput="manualEdit('s')"></div>
+        </div>
+        <div class="split-hint" id="splitHint"></div>
+      </div>
     </div>
 
     <div class="card">
@@ -911,6 +934,9 @@
   const BARBER_PCT = 0.60;
   // نسبة خاصة لبعض الحلاقين (بالحساب بس، العناوين بتضل 60% / 40%). المفتاح ترتيب الحلاق
   const BARBER_RATES = { 1: 0.70 }; // بشار
+  // حلاقين ما إلهم نسبة ثابتة: عند استلام المبلغ بنكتب حصة المحل وحصة الحلاق بإيدنا
+  const MANUAL_SPLIT = [7]; // رايا
+  function isManual(i) { return MANUAL_SPLIT.includes(i); }
   function barberRate(i) { return BARBER_RATES[i] ?? BARBER_PCT; }
   const STORE_KEY = 'salon_entries_v1';
   const BACKUP_KEY = 'salon_last_backup';
@@ -1275,6 +1301,8 @@
     selectedBarber = null;
     selectedPay = DEFAULT_PAY;
     document.getElementById('amount').value = '';
+    document.getElementById('mbVal').value = document.getElementById('msVal').value = '';
+    manualLast = null;
     document.getElementById('err').textContent = '';
     buildBarberButtons();
     buildQuick();
@@ -1282,8 +1310,37 @@
     updatePreview();
   }
 
+  // آخر خانة انكتبت بالتقسيم اليدوي، والتانية بتنحسب منها لحالها (المبلغ ناقصها)
+  let manualLast = null;
+  function manualEdit(which) { manualLast = which; updatePreview(); }
+  function manualShares(amount) {
+    const bIn = document.getElementById('mbVal'), sIn = document.getElementById('msVal');
+    if (manualLast === 'b' && bIn.value !== '') sIn.value = round2(amount - (parseFloat(bIn.value) || 0));
+    if (manualLast === 's' && sIn.value !== '') bIn.value = round2(amount - (parseFloat(sIn.value) || 0));
+    return [parseFloat(bIn.value), parseFloat(sIn.value)];
+  }
   function updatePreview() {
     const amount = parseFloat(document.getElementById('amount').value) || 0;
+    const manual = selectedBarber !== null && isManual(selectedBarber);
+    document.getElementById('autoSplit').classList.toggle('hidden', manual);
+    document.getElementById('manualSplit').classList.toggle('hidden', !manual);
+    if (manual) {
+      const [b, sh] = manualShares(amount);
+      document.getElementById('mbLabel').textContent = 'لـ ' + BARBERS[selectedBarber];
+      const hint = document.getElementById('splitHint');
+      const filled = !isNaN(b) && !isNaN(sh);
+      const ok = filled && b >= 0 && sh >= 0 && amount > 0 && round2(b + sh) === round2(amount);
+      hint.className = 'split-hint' + (filled ? (ok ? ' ok' : ' bad') : '');
+      hint.textContent = !filled ? 'اكتب كم للمحل أو كم لـ ' + BARBERS[selectedBarber] + '، والتانية بتنحسب لحالها'
+        : ok ? '✓ المجموع ' + money(amount)
+        : (b < 0 || sh < 0) ? 'ما بصير مبلغ بالسالب'
+        : 'المجموع ' + money(b + sh) + ' لازم يساوي المبلغ ' + money(amount);
+      document.getElementById('intoLine').innerHTML =
+        `${PAYMENTS[selectedPay].icon}<span>ينزل كامل بـ <b>${accountName(selectedPay)}</b></span><b class="num">${money(amount)}</b>`;
+      document.getElementById('saveBtn').disabled = !ok;
+      document.getElementById('err').textContent = '';
+      return;
+    }
     const b = round2(amount * (selectedBarber === null ? BARBER_PCT : barberRate(selectedBarber)));
     document.getElementById('bVal').textContent = money(b);
     document.getElementById('sVal').textContent = money(amount - b);
@@ -1301,7 +1358,12 @@
     if (selectedBarber === null) { err.textContent = 'اختر الحلاق أولاً'; return; }
     if (!(amount > 0)) { err.textContent = 'أدخل قيمة مبلغ صحيحة'; return; }
 
-    const barberShare = round2(amount * barberRate(selectedBarber));
+    let barberShare = round2(amount * barberRate(selectedBarber));
+    if (isManual(selectedBarber)) {
+      const [b, sh] = manualShares(amount);
+      if (!(b >= 0 && sh >= 0) || round2(b + sh) !== round2(amount)) { err.textContent = 'حصة المحل وحصة الحلاق لازم مجموعهم يساوي المبلغ'; return; }
+      barberShare = round2(b);
+    }
     const entry = {
       id: newId(),
       date: new Date().toISOString(),
